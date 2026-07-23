@@ -19,7 +19,10 @@ demo_results/
 demo_results_parallel/
 *.pyc
 demo_data/lafan/
+demo_data/dice/
+intermediate_data/
 converted_res/
 data_utils/lafan1
 *.sh
 *.bvh
+*.png

@@ -716,17 +716,17 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="meshes/left_elbow_link_from_dae.obj" />
+        <mesh filename="meshes/left_elbow_link.STL" />
       </geometry>
       <material name="Material_021-effect"><color rgba="0.1 0.1 0.1 1" /></material></visual>
     <collision name="left_elbow_link">
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <mesh filename="meshes/left_elbow_link_from_dae.obj" />
+        <mesh filename="meshes/left_elbow_link.STL" />
       </geometry>
     </collision>
   </link>
-  <link name="left_hand_sphere_link">
+  <!-- <link name="left_hand_sphere_link">
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <mass value="0.001"/>
@@ -747,12 +747,12 @@
         <sphere radius="0.005"/>
       </geometry>
     </collision>
-  </link>
-  <joint name="left_hand_sphere_joint" type="fixed">
+  </link> -->
+  <!-- <joint name="left_hand_sphere_joint" type="fixed">
     <origin xyz="0.25 0.0 -0.02" rpy="0 0 0"/>
     <parent link="left_elbow_link"/>
     <child link="left_hand_sphere_link"/>
-  </joint>
+  </joint> -->
   <joint name="left_elbow_joint" type="revolute">
     <origin xyz="0.0185 0 -0.198" rpy="0 0 0" />
     <parent link="left_shoulder_yaw_link" />
@@ -847,17 +847,17 @@
     <visual>
       <origin xyz="0 0 0" rpy="0 0 0" />
       <geometry>
-        <mesh filename="meshes/right_elbow_link_from_dae.obj" />
+        <mesh filename="meshes/right_elbow_link.STL" />
       </geometry>
       <material name="Material_009-effect"><color rgba="0.1 0.1 0.1 1" /></material></visual>
     <collision name="right_elbow_link">
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <geometry>
-        <mesh filename="meshes/right_elbow_link_from_dae.obj" />
+        <mesh filename="meshes/right_elbow_link.STL" />
       </geometry>
     </collision>
   </link>
-  <link name="right_hand_sphere_link">
+  <!-- <link name="right_hand_sphere_link">
     <inertial>
       <origin xyz="0 0 0" rpy="0 0 0"/>
       <mass value="0.001"/>
@@ -883,7 +883,7 @@
     <origin xyz="0.25 0.0 -0.02" rpy="0 0 0"/>
     <parent link="right_elbow_link"/>
     <child link="right_hand_sphere_link"/>
-  </joint>
+  </joint> -->
   <joint name="right_elbow_joint" type="revolute">
     <origin xyz="0.0185 0 -0.198" rpy="0 0 0" />
     <parent link="right_shoulder_yaw_link" />

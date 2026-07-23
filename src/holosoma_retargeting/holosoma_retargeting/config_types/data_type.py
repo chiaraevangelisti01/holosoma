@@ -261,7 +261,7 @@ JOINTS_MAPPINGS = {
         "R_Wrist": "right_rubber_hand_link",
     },
     ("mocap", "g1"): {
-        "Spine1": "pelvis_contour_link",
+        "Hips": "pelvis_contour_link",
         "LeftUpLeg": "left_hip_pitch_link",
         "LeftLeg": "left_knee_link",
         "LeftToeBase": "left_ankle_roll_sphere_5_link",
@@ -270,10 +270,10 @@ JOINTS_MAPPINGS = {
         "RightToeBase": "right_ankle_roll_sphere_5_link",
         "LeftArm": "left_shoulder_roll_link",
         "LeftForeArm": "left_elbow_link",
-        "LeftHandMiddle3": "left_sphere_hand_link",
+        "LeftHand": "left_rubber_hand_link",
         "RightArm": "right_shoulder_roll_link",
         "RightForeArm": "right_elbow_link",
-        "RightHandMiddle3": "right_sphere_hand_link",
+        "RightHand": "right_rubber_hand_link",
         "LeftFoot": "left_ankle_intermediate_1_link",
         "RightFoot": "right_ankle_intermediate_1_link",
     },
@@ -293,6 +293,23 @@ JOINTS_MAPPINGS = {
         "RightHandMiddle3": "right_hand_sphere_link",
         "LeftFoot": "Ankle_Cross_Left",
         "RightFoot": "Ankle_Cross_Right",
+    },
+    ("mocap", "h1"): {
+        "Hips": "pelvis",
+        "LeftUpLeg": "left_hip_pitch_link",
+        "LeftLeg": "left_knee_link",
+        "LeftFoot": "left_ankle_link",
+        "LeftToeBase": "left_ankle_link",
+        "RightUpLeg": "right_hip_pitch_link",
+        "RightLeg": "right_knee_link",
+        "RightFoot": "right_ankle_link",
+        "RightToeBase": "right_ankle_link",
+        "LeftArm": "left_shoulder_roll_link",
+        "LeftForeArm": "left_elbow_link",
+        "LeftHand": "left_hand_link",
+        "RightArm": "right_shoulder_roll_link",
+        "RightForeArm": "right_elbow_link",
+        "RightHand": "right_hand_link",
     },
 }
 
@@ -316,7 +333,7 @@ DATA_FORMAT_CONSTANTS: dict[str, FormatConstants] = {
         "default_scale_factor": 1.27 / 1.7,
     },
     "mocap": {
-        "default_human_height": 1.78,
+        "default_human_height": 1.65,
     },
 }
 

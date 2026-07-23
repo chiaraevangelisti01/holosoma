@@ -346,7 +346,7 @@ class RetargetingEvaluator:
             dict: Contact precision metrics
         """
         if joint_names is None:
-            joint_names = ("L_Wrist", "R_Wrist")
+            joint_names = ("LeftHand", "RightHand")
 
         demo_local_points_list: list[np.ndarray] = []
         robot_local_points_list: list[np.ndarray] = []
@@ -364,15 +364,15 @@ class RetargetingEvaluator:
         demo_local_points = np.array(demo_local_points_list)
         robot_local_points = np.array(robot_local_points_list)
 
-        demo_contact = np.linalg.norm(demo_local_points, axis=-1) <= 0.28
-        robot_contact = np.linalg.norm(robot_local_points, axis=-1) <= 0.28
+        demo_contact = np.linalg.norm(demo_local_points, axis=-1) <= 0.17
+        robot_contact = np.linalg.norm(robot_local_points, axis=-1) <= 0.17
 
         miss_contact = demo_contact & (demo_contact != robot_contact)
         worst_miss_contact = np.logical_or.reduce(miss_contact, axis=1)
 
         return 1 - np.sum(worst_miss_contact) / len(q_trajectory)
 
-    def detect_foot_sliding(self, q_trajectory, contact_sequences):
+    def detect_foot_sliding(self, q_trajectory, contact_sequences, toe_names=None):
         """
         Detect foot sliding during contact phases.
 
@@ -386,10 +386,16 @@ class RetargetingEvaluator:
 
         left_toe_positions = []
         right_toe_positions = []
+        if toe_names is None:
+            toe_names = self.constants.TOE_NAMES
+
+        robot_foot_links = [
+            self.constants.JOINTS_MAPPING[toe_names[0]],
+            self.constants.JOINTS_MAPPING[toe_names[1]],
+        ]
+
         for q in q_trajectory:
-            toe_positions = self._get_robot_link_positions(
-                q, ["left_ankle_roll_sphere_5_link", "right_ankle_roll_sphere_5_link"]
-            )
+            toe_positions = self._get_robot_link_positions(q, robot_foot_links)
             left_toe_positions.append(toe_positions[0])
             right_toe_positions.append(toe_positions[1])
 
@@ -401,8 +407,12 @@ class RetargetingEvaluator:
         left_toe_xy_velocities = np.concatenate([[0], left_toe_xy_velocities])
         right_toe_xy_velocities = np.concatenate([[0], right_toe_xy_velocities])
 
-        left_foot_sticking_sequence = np.array([contact_sequence["L_Toe"] for contact_sequence in contact_sequences])
-        right_foot_sticking_sequence = np.array([contact_sequence["R_Toe"] for contact_sequence in contact_sequences])
+        left_foot_sticking_sequence = np.array(
+            [contact_sequence[toe_names[0]] for contact_sequence in contact_sequences]
+        )
+        right_foot_sticking_sequence = np.array(
+            [contact_sequence[toe_names[1]] for contact_sequence in contact_sequences]
+        )
 
         left_foot_sliding_sequence = left_foot_sticking_sequence & (left_toe_xy_velocities > self.sliding_threshold)
         right_foot_sliding_sequence = right_foot_sticking_sequence & (right_toe_xy_velocities > self.sliding_threshold)
@@ -442,11 +452,32 @@ class RetargetingEvaluator:
             return None
         penetration_duration, penetration_max_depths = self.evaluate_penetration(q_retarget)
 
-        human_joints, object_poses = load_intermimic_data(f"{input_data_dir}/{task_name}.pt")
-        contact_sequences = extract_foot_sticking_sequence_velocity(human_joints, self.demo_joints, ["L_Toe", "R_Toe"])
-        sliding_duration, max_toe_sliding_velocities = self.detect_foot_sliding(
-            q_retarget, contact_sequences[: q_retarget.shape[0]]
+        # human_joints, object_poses = load_intermimic_data(f"{input_data_dir}/{task_name}.pt")
+        input_data_dir = Path(input_data_dir)
+
+        motion_path = input_data_dir / f"{task_name}.npz"
+        object_path = input_data_dir / f"{task_name}_object.npy"
+
+        motion_data = np.load(str(motion_path), allow_pickle=True)
+
+        human_joints = motion_data["global_joint_positions"]
+        object_poses = np.load(str(object_path), allow_pickle=True)
+        demo_joints_for_eval = [str(x) for x in motion_data["joint_names"]]
+        toe_names = self.constants.TOE_NAMES
+
+        contact_sequences = extract_foot_sticking_sequence_velocity(
+            human_joints,
+            demo_joints_for_eval,
+            toe_names,
         )
+    
+
+        sliding_duration, max_toe_sliding_velocities = self.detect_foot_sliding(
+            q_retarget,
+            contact_sequences[: q_retarget.shape[0]],
+            toe_names=toe_names,
+        )
+  
 
         contact_results = self.evaluate_contact_precision(human_joints, object_poses, q_retarget)
 
@@ -549,6 +580,7 @@ class RetargetingEvaluator:
         contact_sequences = extract_foot_sticking_sequence_velocity(
             human_joints, self.demo_joints, ["LeftToeBase", "RightToeBase"]
         )
+        
         sliding_duration, max_toe_sliding_velocities = self.detect_foot_sliding(
             q_retarget, contact_sequences[: q_retarget.shape[0]]
         )

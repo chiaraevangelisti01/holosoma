@@ -152,8 +152,8 @@ def validate_config(cfg: RetargetingConfig) -> None:
     # Task-specific format requirements
     if cfg.task_type == "climbing" and cfg.data_format not in (None, "mocap"):
         raise ValueError("Climbing task requires 'mocap' data format")
-    if cfg.task_type == "object_interaction" and cfg.data_format not in (None, "smplh", "smplx"):
-        raise ValueError("Object interaction requires 'smplh' or 'smplx' data format")
+    if cfg.task_type == "object_interaction" and cfg.data_format not in (None, "smplh", "smplx", "mocap"):
+        raise ValueError("Object interaction requires 'smplh' or 'smplx' or 'mocap' data format")
     # robot_only accepts any format in the registry (already validated above)
 
 
@@ -223,15 +223,30 @@ def load_motion_data(
             human_joints, object_poses = load_intermimic_data(str(pt_path))
             smpl_scale = calculate_scale_factor(task_name, constants.ROBOT_HEIGHT)
         elif data_format == "mocap":
-            downsample = 4
+            downsample = 1
+            npz_file = data_path / f"{task_name}.npz"
             npy_file = data_path / f"{task_name}.npy"
-            if not npy_file.exists():
-                raise FileNotFoundError(f"MOCAP data file not found: {npy_file}")
 
-            human_joints = np.load(str(npy_file))[::downsample]
+            if npz_file.exists():
+                # New OptiTrack/Motive converted format:
+                # .npz with global_joint_positions + height
+                human_data = np.load(str(npz_file), allow_pickle=True)
+                human_joints = human_data["global_joint_positions"][::downsample]
+                human_height = float(human_data["height"])
+                smpl_scale = constants.ROBOT_HEIGHT / human_height
 
-            default_human_height = motion_data_config.default_human_height or 1.78
-            smpl_scale = constants.ROBOT_HEIGHT / default_human_height
+            elif npy_file.exists():
+                # Original Holosoma mocap format:
+                # .npy with only joint positions, using default human height
+                human_joints = np.load(str(npy_file))[::downsample]
+
+                default_human_height = motion_data_config.default_human_height or 1.78
+                smpl_scale = constants.ROBOT_HEIGHT / default_human_height
+
+            else:
+                raise FileNotFoundError(
+                    f"MOCAP data file not found. Expected either {npz_file} or {npy_file}"
+                )
         elif data_format == "smplx":
             npz_file = data_path / f"{task_name}.npz"
 
@@ -254,7 +269,7 @@ def load_motion_data(
         object_poses = np.tile(np.array([[1, 0, 0, 0, 0, 0, 0]]), (num_frames, 1))
 
     elif task_type == "object_interaction":
-        if data_format == "smplx":
+        if data_format in ("smplx", "mocap"):
             # Custom split-source object interaction:
             #   - human joints from an FK'd SMPL-X .npz (global_joint_positions + height)
             #   - object pose from a separate .npy of shape (T, 7) = [qw, qx, qy, qz, x, y, z],
@@ -344,7 +359,7 @@ def setup_object_data(
             raise ValueError("OBJECT_MESH_FILE not set for object_interaction task")
 
         object_local_pts, object_local_pts_demo = load_object_data(
-            constants.OBJECT_MESH_FILE, smpl_scale=smpl_scale, sample_count=100
+            constants.OBJECT_MESH_FILE, smpl_scale=smpl_scale, sample_count=200
         )
         return object_local_pts, object_local_pts_demo, constants.OBJECT_URDF_FILE
 
@@ -692,7 +707,19 @@ def main(cfg: RetargetingConfig) -> None:
     elif task_type in {"object_interaction", "climbing"}:
         # For the SMPL-X split-source object interaction the object can be held high (e.g. a
         # dice in the hands), so scale it with the same floor-relative transform as the human.
-        object_scale_about_floor = task_type == "object_interaction" and data_format == "smplx"
+        object_scale_about_floor = task_type == "object_interaction" and data_format in ("smplx", "mocap")
+       
+
+        toe_indices = [
+            constants.DEMO_JOINTS.index(toe_names[0]),
+            constants.DEMO_JOINTS.index(toe_names[1]),
+        ]
+        raw_z_min = human_joints[:, toe_indices, 2].min()
+        used_z_min = raw_z_min - 0.1 if raw_z_min >= 0.1 else raw_z_min
+
+        human_joints_raw_before_preprocess = human_joints.copy()
+        object_poses_raw_before_preprocess = object_poses.copy()
+       
         human_joints, object_poses, object_moving_frame_idx = preprocess_motion_data(
             human_joints,
             retargeter,
@@ -702,6 +729,50 @@ def main(cfg: RetargetingConfig) -> None:
             object_scale_about_floor=object_scale_about_floor,
         )
 
+        preserve_first_frame_root_object_xy = True
+
+        if preserve_first_frame_root_object_xy and task_type == "object_interaction" and data_format == "mocap":
+            root_name = "Hips"
+            root_idx = constants.DEMO_JOINTS.index(root_name)
+
+            # Raw first-frame root/object before preprocessing.
+            root_raw_xy0 = human_joints_raw_before_preprocess[0, root_idx, :2]
+            object_raw_xy0 = object_poses_raw_before_preprocess[0, -3:-1]
+
+            # Scaled first-frame root/object after preprocessing.
+            root_scaled_xy0 = human_joints[0, root_idx, :2].copy()
+    object_scaled_xy0_before = object_poses[0, -3:-1].copy()
+
+    desired_object_xy0 = (
+        root_scaled_xy0
+        + object_raw_xy0
+        - root_raw_xy0
+    )
+
+    xy_shift = desired_object_xy0 - object_scaled_xy0_before
+
+    object_poses[:, -3:-1] += xy_shift
+
+    object_scaled_xy0_after = object_poses[0, -3:-1].copy()
+
+    print("\n[ABLATION] Constant XY object shift based on first frame")
+    print("scale:", smpl_scale)
+    print("root_raw_xy0:", root_raw_xy0)
+    print("object_raw_xy0:", object_raw_xy0)
+    print("raw root->object XY0:", object_raw_xy0 - root_raw_xy0)
+    print("root_scaled_xy0:", root_scaled_xy0)
+    print("object_scaled_xy0 before shift:", object_scaled_xy0_before)
+    print("xy_shift applied to all frames:", xy_shift)
+    print("object_xy0 after shift:", object_scaled_xy0_after)
+    print(
+        "root->object XY before shift:",
+        object_scaled_xy0_before - root_scaled_xy0,
+    )
+    print(
+        "root->object XY after shift:",
+        object_scaled_xy0_after - root_scaled_xy0,
+    )
+      
     # Initialize robot pose
     q_init, q_nominal, object_poses_augmented, human_joints, object_poses = initialize_robot_pose(
         task_type,
