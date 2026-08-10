@@ -118,6 +118,7 @@ class MotionLoader:
         line_range: tuple[int, int] | None,
         has_dynamic_object: bool,
         use_omniretarget_data: bool,
+        robot_dof: int,
     ):
         self.motion_file = motion_file
         self.input_fps = input_fps
@@ -129,6 +130,7 @@ class MotionLoader:
         self.line_range = line_range
         self.has_dynamic_object = has_dynamic_object
         self.use_omniretarget_data = use_omniretarget_data
+        self.robot_dof = robot_dof
         self._load_motion()
         self._interpolate_motion()
         self._compute_velocities()
@@ -137,7 +139,7 @@ class MotionLoader:
         """Loads the motion from the csv file."""
         if self.motion_file.endswith(".npz"):
             data = np.load(self.motion_file)
-            self.input_fps = round(1 / data.get("fps", 1 / self.input_fps))
+            self.input_fps = int(data.get("fps", self.input_fps))
             motion = torch.from_numpy(data["qpos"]).to(torch.float32)
         else:
             raise ValueError("Unsupported motion file format. Use .csv or .npz.")
@@ -153,7 +155,16 @@ class MotionLoader:
                 "line_range must select at least 2 frames to compute interpolation/velocities: "
                 f"selected_frames={motion.shape[0]}, start={start}, end={end}"
             )
-
+        expected_cols = 7 + self.robot_dof + (7 if self.has_dynamic_object else 0)
+        
+        if motion.shape[1] != expected_cols:
+            raise ValueError(
+                f"Unexpected qpos size for {self.robot_dof}-DOF robot: "
+                f"got {motion.shape[1]} columns, expected {expected_cols} "
+                f"(7 root + {self.robot_dof} joints"
+                f"{' + 7 object' if self.has_dynamic_object else ''})."
+            )
+        
         motion = motion.to(torch.float32).to(self.device)
         if self.use_omniretarget_data:
             self.motion_base_poss_input = motion[:, 4:7]
@@ -162,7 +173,9 @@ class MotionLoader:
             self.motion_base_poss_input = motion[:, :3]
             self.motion_base_rots_input = motion[:, 3:7]
 
-        self.motion_dof_poss_input = motion[:, 7:36]
+        dof_start = 7
+        dof_end = 7 + self.robot_dof
+        self.motion_dof_poss_input = motion[:, dof_start:dof_end]
 
         if self.has_dynamic_object:
             if self.use_omniretarget_data:
@@ -369,6 +382,7 @@ def run_simulator(args_cli: DataConversionConfig):
         line_range=line_range,
         has_dynamic_object=has_dynamic_object,
         use_omniretarget_data=use_omniretarget_data,
+        robot_dof=len(joint_names)
     )
 
     object_name = args_cli.object_name
