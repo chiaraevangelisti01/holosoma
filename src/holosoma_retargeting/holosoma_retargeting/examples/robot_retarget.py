@@ -116,9 +116,15 @@ def create_task_constants(
     elif task_type == "object_interaction":
         obj_name = task_config.object_name or "largebox"
         task_constants.OBJECT_NAME = obj_name
-        task_constants.OBJECT_URDF_FILE = f"models/{obj_name}/{obj_name}.urdf"
-        task_constants.OBJECT_MESH_FILE = f"models/{obj_name}/{obj_name}.obj"
-        task_constants.OBJECT_URDF_TEMPLATE = f"models/templates/{obj_name}.urdf.jinja"
+        
+        if obj_name == "dice":
+            task_constants.OBJECT_URDF_FILE = "models/dice/dice.urdf"
+            task_constants.OBJECT_MESH_FILE = "models/dice/dice.obj"
+            task_constants.OBJECT_URDF_TEMPLATE = "models/templates/dice.urdf.jinja"
+        else:
+            task_constants.OBJECT_URDF_FILE = f"models/{obj_name}/{obj_name}.urdf"
+            task_constants.OBJECT_MESH_FILE = f"models/{obj_name}/{obj_name}.obj"
+            task_constants.OBJECT_URDF_TEMPLATE = f"models/templates/{obj_name}.urdf.jinja"
     elif task_type == "climbing":
         obj_name = task_config.object_name or "multi_boxes"
         task_constants.OBJECT_NAME = obj_name
@@ -358,10 +364,42 @@ def setup_object_data(
         if constants.OBJECT_MESH_FILE is None:
             raise ValueError("OBJECT_MESH_FILE not set for object_interaction task")
 
+        # object_local_pts, object_local_pts_demo = load_object_data(
+        #     constants.OBJECT_MESH_FILE, smpl_scale=smpl_scale, sample_count=100
+        # )
+        # print("\n[OBJECT POINT DEBUG]")
+        # print("OBJECT_NAME:", constants.OBJECT_NAME)
+        # print("OBJECT_MESH_FILE:", constants.OBJECT_MESH_FILE)
+        # print("OBJECT_URDF_FILE:", constants.OBJECT_URDF_FILE)
+
+        # print("object_local_pts min:", np.round(object_local_pts.min(axis=0), 6))
+        # print("object_local_pts max:", np.round(object_local_pts.max(axis=0), 6))
+        # print("object_local_pts size:", np.round(np.ptp(object_local_pts, axis=0), 6))
+
+        # print("object_local_pts_demo min:", np.round(object_local_pts_demo.min(axis=0), 6))
+        # print("object_local_pts_demo max:", np.round(object_local_pts_demo.max(axis=0), 6))
+        # print("object_local_pts_demo size:", np.round(np.ptp(object_local_pts_demo, axis=0), 6))
+        # print("smpl_scale:", smpl_scale)
         object_local_pts, object_local_pts_demo = load_object_data(
-            constants.OBJECT_MESH_FILE, smpl_scale=smpl_scale, sample_count=200
+            constants.OBJECT_MESH_FILE,
+            smpl_scale=smpl_scale,
+            sample_count=200,
         )
+
+        if constants.OBJECT_NAME == "dice":
+            target_interaction_scale = 1.0 #to match scaled mujoco body 
+
+            # Scale only the target/robot-side Laplacian object points.
+            # Keep object_local_pts_demo unchanged so the source/demo mesh remains current.
+            object_local_pts = object_local_pts * target_interaction_scale
+
+            print("\n[DICE TARGET-ONLY INTERACTION SCALE]")
+            print("target_interaction_scale:", target_interaction_scale)
+            print("source/demo object size:", np.round(np.ptp(object_local_pts_demo, axis=0), 6))
+            print("target/robot object size:", np.round(np.ptp(object_local_pts, axis=0), 6))
+
         return object_local_pts, object_local_pts_demo, constants.OBJECT_URDF_FILE
+                
 
     if task_type == "climbing":
         if object_dir is None:
@@ -695,6 +733,10 @@ def main(cfg: RetargetingConfig) -> None:
         cfg.augmentation,
         object_scale_augmented=_OBJECT_SCALE_AUGMENTED,
     )
+    print("[HOLOSOMA TARGET OBJECT POINTS]")
+    print("local bbox min:", object_local_pts.min(axis=0))
+    print("local bbox max:", object_local_pts.max(axis=0))
+    print("local extent:", np.ptp(object_local_pts, axis=0))
 
     # Create retargeter
     retargeter_kwargs = build_retargeter_kwargs_from_config(cfg.retargeter, constants, object_urdf_path, task_type)
@@ -728,7 +770,7 @@ def main(cfg: RetargetingConfig) -> None:
             object_poses=object_poses,
             object_scale_about_floor=object_scale_about_floor,
         )
-
+        
         preserve_first_frame_root_object_xy = True
 
         if preserve_first_frame_root_object_xy and task_type == "object_interaction" and data_format == "mocap":
@@ -741,38 +783,38 @@ def main(cfg: RetargetingConfig) -> None:
 
             # Scaled first-frame root/object after preprocessing.
             root_scaled_xy0 = human_joints[0, root_idx, :2].copy()
-    object_scaled_xy0_before = object_poses[0, -3:-1].copy()
+            object_scaled_xy0_before = object_poses[0, -3:-1].copy()
 
-    desired_object_xy0 = (
-        root_scaled_xy0
-        + object_raw_xy0
-        - root_raw_xy0
-    )
+            desired_object_xy0 = (
+                root_scaled_xy0
+                + object_raw_xy0
+                - root_raw_xy0
+            )
 
-    xy_shift = desired_object_xy0 - object_scaled_xy0_before
+            xy_shift = desired_object_xy0 - object_scaled_xy0_before
 
-    object_poses[:, -3:-1] += xy_shift
+            object_poses[:, -3:-1] += xy_shift
 
-    object_scaled_xy0_after = object_poses[0, -3:-1].copy()
+            object_scaled_xy0_after = object_poses[0, -3:-1].copy()
 
-    print("\n[ABLATION] Constant XY object shift based on first frame")
-    print("scale:", smpl_scale)
-    print("root_raw_xy0:", root_raw_xy0)
-    print("object_raw_xy0:", object_raw_xy0)
-    print("raw root->object XY0:", object_raw_xy0 - root_raw_xy0)
-    print("root_scaled_xy0:", root_scaled_xy0)
-    print("object_scaled_xy0 before shift:", object_scaled_xy0_before)
-    print("xy_shift applied to all frames:", xy_shift)
-    print("object_xy0 after shift:", object_scaled_xy0_after)
-    print(
-        "root->object XY before shift:",
-        object_scaled_xy0_before - root_scaled_xy0,
-    )
-    print(
-        "root->object XY after shift:",
-        object_scaled_xy0_after - root_scaled_xy0,
-    )
-      
+            print("\n[ABLATION] Constant XY object shift based on first frame")
+            print("scale:", smpl_scale)
+            print("root_raw_xy0:", root_raw_xy0)
+            print("object_raw_xy0:", object_raw_xy0)
+            print("raw root->object XY0:", object_raw_xy0 - root_raw_xy0)
+            print("root_scaled_xy0:", root_scaled_xy0)
+            print("object_scaled_xy0 before shift:", object_scaled_xy0_before)
+            print("xy_shift applied to all frames:", xy_shift)
+            print("object_xy0 after shift:", object_scaled_xy0_after)
+            print(
+                "root->object XY before shift:",
+                object_scaled_xy0_before - root_scaled_xy0,
+            )
+            print(
+                "root->object XY after shift:",
+                object_scaled_xy0_after - root_scaled_xy0,
+            )
+        
     # Initialize robot pose
     q_init, q_nominal, object_poses_augmented, human_joints, object_poses = initialize_robot_pose(
         task_type,

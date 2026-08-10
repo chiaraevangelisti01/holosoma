@@ -41,7 +41,7 @@
     <mesh file="right_elbow_link.STL"/>
     <mesh file="logo_link.STL"/>
 
-    <mesh name="dice_mesh" file="../../dice/dice_superquadric.obj" scale="1 1 1"/>
+    <mesh name="dice_mesh" file="../../dice/dice.obj" scale="1.0 1.0 1.0"/>
   </asset>
 
   <worldbody>
@@ -269,7 +269,7 @@
     <material name="geom" texture="texgeom" texuniform="true"/>
   </asset>
    <worldbody>
-    <geom name="floor" size="0 0 0.01" type="plane" material="groundplane" contype="1" conaffinity="0" priority="1"
+    <geom name="ground" size="0 0 0.01" type="plane" material="groundplane" contype="1" conaffinity="0" priority="1"
       friction="0.6" condim="3"/>
 
         <light diffuse=".5 .5 .5" pos="-3 -3 5" dir="3 3 -5" castshadow="true"/>

@@ -34,6 +34,7 @@ from pathlib import Path
 import numpy as np
 import matplotlib.pyplot as plt
 
+DEBUG_FRAME_INDEX = 500
 
 # ---------------------------------------------------------------------
 # CSV parsing utilities
@@ -539,7 +540,7 @@ def main():
 
         values: list[np.ndarray | None] = []
 
-        for row in data_rows:
+        for row_i, row in enumerate(data_rows):
             target = compute_virtual_center_for_row(
                 row=row,
                 marker_cols=marker_cols,
@@ -548,6 +549,32 @@ def main():
                 force_z_up_from_markers=args.force_z_up,
             )
             values.append(target)
+
+            if row_i == DEBUG_FRAME_INDEX and side == "Right":
+                H = xyz_from_cols(row, marker_cols.get("RHandOut", {}))
+                WO = xyz_from_cols(row, marker_cols.get("RWristOut", {}))
+                WI = xyz_from_cols(row, marker_cols.get("RWristIn", {}))
+
+                frame = compute_hand_frame(H, WO, WI, args.force_z_up)
+                print("\n[DEBUG CSV fist center]")
+                print("frame row index:", row_i)
+                print("Motive frame:", row[0])
+                print("RHandOut H:", H)
+                print("RWristOut WO:", WO)
+                print("RWristIn WI:", WI)
+
+                if frame is not None:
+                    origin, x, y, z = frame
+                    print("local x world vector:", x)
+                    print("local y world vector:", y)
+                    print("local z world vector:", z)
+                    print("offset_local:", offset_local)
+                    print("target:", target)
+                    print("target - H:", target - H)
+                    print("components check:")
+                    print("  dot(target-H, x):", np.dot(target - H, x))
+                    print("  dot(target-H, y):", np.dot(target - H, y))
+                    print("  dot(target-H, z):", np.dot(target - H, z))
 
         asset_prefix = infer_asset_prefix(rows, frame_header_idx, side)
 

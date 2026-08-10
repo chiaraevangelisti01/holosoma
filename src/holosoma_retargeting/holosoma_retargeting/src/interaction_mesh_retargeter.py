@@ -53,7 +53,7 @@ class InteractionMeshRetargeter:
         activate_joint_limits: bool = True,
         step_size: float = 0.2,
         collision_detection_threshold: float = 0.1,
-        penetration_tolerance: float = 1e-3,
+        penetration_tolerance: float = 3e-2, #1e-3,
         foot_sticking_tolerance: float = 1e-3,
         foot_lock: FootLockConfig | None = None,
         self_collision: SelfCollisionConfig | None = None,
@@ -100,6 +100,18 @@ class InteractionMeshRetargeter:
         self.laplacian_match_links = task_constants.JOINTS_MAPPING
         self.task_constants = task_constants
 
+        # print("\n[LAPLACIAN MAPPING DEBUG]")
+        # print("JOINTS_MAPPING:")
+        # for demo_joint, robot_link in self.laplacian_match_links.items():
+        #     print(f"  {demo_joint!r}  ->  {robot_link!r}")
+
+        # print("DEMO_JOINTS used:")
+        # for name in self.laplacian_match_links.keys():
+        #     if name in self.demo_joints:
+        #         print(f"  {name!r}: demo index {self.demo_joints.index(name)}")
+        #     else:
+        #         print(f"  {name!r}: NOT FOUND IN demo_joints")
+
         self.smplh_mapped_joint_indices = [self.demo_joints.index(name) for name in self.laplacian_match_links]
 
         # Setup weights and parameters
@@ -126,6 +138,45 @@ class InteractionMeshRetargeter:
         print("Loading robot model from: ", robot_xml_path)
 
         self.robot_data = mujoco.MjData(self.robot_model)
+
+        # print("\n[JOINT ORDER DEBUG]")
+        # for j in range(self.robot_model.njnt):
+        #     name = self.robot_model.joint(j).name
+        #     if not name:
+        #         continue
+        #     qadr = int(self.robot_model.jnt_qposadr[j])
+        #     print(f"model joint {j:02d} | qposadr {qadr:02d} | name {name}")
+
+        ##
+        # print("\n[GEOM DEBUG] MuJoCo geoms relevant to dice / hand / floor")
+        # for g in range(self.robot_model.ngeom):
+        #     name = mujoco.mj_id2name(self.robot_model, mujoco.mjtObj.mjOBJ_GEOM, g) or ""
+        #     body_id = int(self.robot_model.geom_bodyid[g])
+        #     body_name = mujoco.mj_id2name(self.robot_model, mujoco.mjtObj.mjOBJ_BODY, body_id) or ""
+
+        #     keep = (
+        #         "dice" in name.lower()
+        #         or "hand" in name.lower()
+        #         or "floor" in name.lower()
+        #         or "ground" in name.lower()
+        #         or "left_elbow" in body_name.lower()
+        #         or "right_elbow" in body_name.lower()
+        #         or "left_hand" in body_name.lower()
+        #         or "right_hand" in body_name.lower()
+        #     )
+
+        #     if keep:
+        #         print(
+        #             f"geom_id={g:03d}",
+        #             f"geom_name={name!r}",
+        #             f"body_name={body_name!r}",
+        #             f"type={int(self.robot_model.geom_type[g])}",
+        #             f"size={np.round(self.robot_model.geom_size[g], 6)}",
+        #             f"dataid={int(self.robot_model.geom_dataid[g])}",
+        #             f"contype={int(self.robot_model.geom_contype[g])}",
+        #             f"conaffinity={int(self.robot_model.geom_conaffinity[g])}",
+        #         )
+                ##
         self._init_self_collision(self._self_collision_config)
 
         if self.robot_data.qpos.shape[0] > 7 + self.task_constants.ROBOT_DOF:
@@ -394,11 +445,25 @@ class InteractionMeshRetargeter:
             tuple: (retargeted_motions, obj_pts_demo_list, obj_pts_list, tetrahedra)
         """
         num_frames = human_joint_motions.shape[0]
-        if q_nominal_list is not None:
-            q_locked_list = q_nominal_list
+        # if q_nominal_list is not None:
+        #     q_locked_list = q_nominal_list
+        # else:
+        #     q_locked_list = np.zeros((num_frames, self.nq))
+        #     q_locked_list[0, self.q_a_indices] = q_a_init
+        q_locked_list = np.zeros((num_frames, self.nq))
+
+        if q_a_init is not None:
+            # q_a_init is full robot qpos:
+            # [root position 3, root quaternion 4, actuated joints]
+            n_init = len(q_a_init)
+            q_locked_list[:, :n_init] = q_a_init[None, :]
+        elif q_nominal_list is not None:
+            # Fallback for augmented runs if q_a_init was not provided.
+            # Use first nominal frame as the fixed locked posture.
+            n_init = min(q_nominal_list.shape[1], self.nq)
+            q_locked_list[:, :n_init] = q_nominal_list[0, :n_init][None, :]
         else:
-            q_locked_list = np.zeros((num_frames, self.nq))
-            q_locked_list[0, self.q_a_indices] = q_a_init
+            raise ValueError("Either q_a_init or q_nominal_list must be provided.")
 
         q_locked_list[:, -7:] = object_poses_augmented
         q = np.copy(q_locked_list[0])
@@ -410,6 +475,89 @@ class InteractionMeshRetargeter:
 
         print(f"\nStarting motion retargeting for {num_frames} frames...")
 
+        CONTACT_DIST_THRESH = 0.035  # 3.5 cm
+
+        if self.debug and self.object_name != "ground":
+            print("\n[DEBUG source hand-object distance scan]")
+
+            robot_link_keys = list(self.laplacian_match_links.keys())
+
+            hand_names = [
+                name for name in robot_link_keys
+                if "Hand" in name or "Fist" in name
+            ]
+
+            hand_indices = [
+                robot_link_keys.index(name)
+                for name in hand_names
+            ]
+
+            scan = {name: [] for name in hand_names}
+
+            for t in range(num_frames):
+                object_quat_demo_t = object_poses[t, 3:]
+                object_trans_demo_t = object_poses[t, :3]
+
+                human_mapped_joints_t = human_joint_motions[t, self.smplh_mapped_joint_indices]
+
+                human_mapped_obj_t = transform_points_world_to_local(
+                    object_quat_demo_t,
+                    object_trans_demo_t,
+                    human_mapped_joints_t,
+                )
+
+                for name, idx in zip(hand_names, hand_indices):
+                    p_obj = human_mapped_obj_t[idx]
+                    dists = np.linalg.norm(object_points_local_demo - p_obj, axis=1)
+                    d = float(np.min(dists))
+                    scan[name].append(d)
+
+            for name, d_list in scan.items():
+                d_arr = np.asarray(d_list, dtype=float).reshape(-1)
+
+                contact_frames = np.where(d_arr < CONTACT_DIST_THRESH)[0]
+
+                print(f"\n{name}: frames with source distance < {CONTACT_DIST_THRESH:.3f} m")
+                print(f"  count: {len(contact_frames)}")
+
+                if len(contact_frames) == 0:
+                    print("  none")
+                    continue
+
+                # Print compact contiguous ranges first.
+                ranges = []
+                start = int(contact_frames[0])
+                prev = int(contact_frames[0])
+
+                for f in contact_frames[1:]:
+                    f = int(f)
+                    if f == prev + 1:
+                        prev = f
+                    else:
+                        ranges.append((start, prev))
+                        start = f
+                        prev = f
+
+                ranges.append((start, prev))
+
+                print("  contiguous ranges:")
+                for a, b in ranges:
+                    if a == b:
+                        print(f"    frame {a}, dist={float(d_arr[a]):.4f} m")
+                    else:
+                        min_idx = int(a + np.argmin(d_arr[a:b + 1]))
+                        print(
+                            f"    frames {a}-{b}, "
+                            f"count={b - a + 1}, "
+                            f"min_frame={min_idx}, "
+                            f"min_dist={float(d_arr[min_idx]):.4f} m"
+                        )
+
+                # Optional: print every single frame too.
+                # print("  all frames:")
+                # for f in contact_frames:
+                #     f = int(f)
+                #     print(f"    frame {f:5d}: dist={float(d_arr[f]):.4f} m")
         with tqdm(range(num_frames)) as pbar:
             for i in pbar:
                 # Get object poses and transform points
@@ -425,6 +573,24 @@ class InteractionMeshRetargeter:
                     human_mapped_joints_in_object = transform_points_world_to_local(
                         object_quat_demo, object_trans_demo, human_mapped_joints
                     )
+                
+                # ADD THIS HERE
+                if self.debug and i in [567, 723, 1688, 1849, 2096, 2165, 2311, 2403, 2455, 2654, 2655, 2809]:
+                    print(f"\n[DEBUG source mapped joints, frame {i}]")
+                    for name, p_world, p_obj in zip(
+                        self.laplacian_match_links.keys(),
+                        human_mapped_joints,
+                        human_mapped_joints_in_object,
+                    ):
+                        if "Hand" in name or "Fist" in name:
+                            d_demo = np.linalg.norm(object_points_local_demo - p_obj, axis=1).min()
+                            d_target = np.linalg.norm(object_points_local - p_obj, axis=1).min()
+
+                            print("name:", name)
+                            print("  world:", p_world)
+                            print("  object frame:", p_obj)
+                            print("  nearest dist to object_points_local_demo:", d_demo)
+                            print("  nearest dist to object_points_local:", d_target)
 
                 source_vertices, source_tetrahedra = create_interaction_mesh(
                     np.vstack([human_mapped_joints_in_object, object_points_local_demo])
@@ -601,6 +767,29 @@ class InteractionMeshRetargeter:
         robot_pts_local = np.array([p_OC_dict[k] for k in robot_link_keys])
         vertices = np.vstack([robot_pts_local, obj_pts_local])  # (V x 3)
 
+        # if self.debug:
+        #     if not hasattr(self, "_printed_laplacian_gap_debug"):
+        #         self._printed_laplacian_gap_debug = 0
+
+        #     if self._printed_laplacian_gap_debug < 20:
+        #         obj_min = obj_pts_local.min(axis=0)
+        #         obj_max = obj_pts_local.max(axis=0)
+
+        #         print("\n[LAPLACIAN FRAME GAP DEBUG]")
+        #         print("robot_link_keys:", robot_link_keys)
+        #         print("object local bbox min:", np.round(obj_min, 6))
+        #         print("object local bbox max:", np.round(obj_max, 6))
+        #         print("object local bbox size:", np.round(obj_max - obj_min, 6))
+
+        #         for key, p in zip(robot_link_keys, robot_pts_local):
+        #             d_to_obj_pts = np.linalg.norm(obj_pts_local - p[None, :], axis=1)
+        #             print(
+        #                 f"  {key}: p_obj_frame={np.round(p, 6)}, "
+        #                 f"nearest_sample_dist={float(np.min(d_to_obj_pts)):.6f}"
+        #             )
+
+        #         self._printed_laplacian_gap_debug += 1
+
         L = calculate_laplacian_matrix(vertices, adj_list)  # (V x V), EXPECT SPARSE OR SMALL
         if not sp.issparse(L):
             L = sp.csr_matrix(L)
@@ -615,6 +804,30 @@ class InteractionMeshRetargeter:
         w_v = (self.laplacian_weights * np.ones(V)).astype(float)  # (V,)
         sqrt_w3 = np.sqrt(np.repeat(w_v, 3))
 
+        # # Per-vertex Laplacian weights.
+        # # First V_r vertices are robot/body keypoints.
+        # # Last V_o vertices are object sample points.
+        # w_v = (self.laplacian_weights * np.ones(V)).astype(float)
+
+        # # Boost hand vertices.
+        # hand_laplacian_weight = 50.0  # try 30, 50, 100
+        # base_laplacian_weight = float(self.laplacian_weights)
+
+        # for vi, key in enumerate(robot_link_keys):
+        #     key_lower = key.lower()
+        #     if "hand" in key_lower:
+        #         w_v[vi] = hand_laplacian_weight
+
+        # # Optional: keep this if you want to see what is happening.
+        # if self.debug and frame_idx == 0:
+        #     print("\n[LAPLACIAN WEIGHT DEBUG]")
+        #     for vi, key in enumerate(robot_link_keys):
+        #         print("vertex", vi, key, "weight", w_v)
+        #     print(f"  object vertices weight={base_laplacian_weight:.3f}")
+
+        # sqrt_w3 = np.sqrt(np.repeat(w_v, 3))
+
+
         # Decision variables
         dqa = cp.Variable(len(self.q_a_indices), name="dqa")
         lap_var = cp.Variable(3 * V, name="laplacian")
@@ -623,7 +836,8 @@ class InteractionMeshRetargeter:
         constraints = []
 
         # Linear equality
-        constraints += [cp.Constant(J_L[:, self.q_a_indices]) @ dqa - lap_var == -lap0_vec]
+        #constraints += [cp.Constant(J_L[:, self.q_a_indices]) @ dqa - lap_var == -lap0_vec]
+        constraints += [cp.Constant(J_L) @ dqa - lap_var == -lap0_vec]
 
         # Foot constraints (sticking + foot lock window Z pinning)
         apply_foot_sticking = (self.q_a_init_idx < 12) and self.activate_foot_sticking
@@ -673,11 +887,21 @@ class InteractionMeshRetargeter:
                     ]
 
         # Non-penetration constraints
+        # Js, phis = self._update_jacobians_and_phis_from_q(q)
+        # for key, phi in phis.items():
+        #     Ja_n_full = Js[key]
+        #     Ja_n = Ja_n_full[self.q_a_indices]
+        #     rhs = -phi - self.penetration_tolerance
+        #     constraints += [Ja_n @ dqa >= rhs]
         Js, phis = self._update_jacobians_and_phis_from_q(q)
+
         for key, phi in phis.items():
             Ja_n_full = Js[key]
             Ja_n = Ja_n_full[self.q_a_indices]
             rhs = -phi - self.penetration_tolerance
+
+
+
             constraints += [Ja_n @ dqa >= rhs]
 
         # Self-collision constraints
@@ -920,7 +1144,7 @@ class InteractionMeshRetargeter:
             return None
 
         # Create a sphere mesh using trimesh
-        sphere = trimesh.primitives.Sphere(radius=0.02)
+        sphere = trimesh.primitives.Sphere(radius=0.005)
         vertices = sphere.vertices
         faces = sphere.faces
 
@@ -1098,21 +1322,88 @@ class InteractionMeshRetargeter:
         # 2) Precise distance only on candidates (early-exit at threshold)
         contype, conaff = m.geom_contype, m.geom_conaffinity
 
+        # def masks_ok(g1, g2):
+        #     if contype[g1] == 0 and conaff[g1] == 0:
+        #         return False
+        #     if contype[g2] == 0 and conaff[g2] == 0:
+        #         return False
+        #     if self.object_name in self._geom_names[g1] and "ground" in self._geom_names[g2]:
+        #         return False
+        #     if "ground" in self._geom_names[g1] and self.object_name in self._geom_names[g2]:
+        #         return False
+        #     return (
+        #         self.object_name in self._geom_names[g1]
+        #         or self.object_name in self._geom_names[g2]
+        #         or "ground" in self._geom_names[g1]
+        #         or "ground" in self._geom_names[g2]
+        #     )
+
+        def geom_body_name(g: int) -> str:
+            body_id = int(m.geom_bodyid[g])
+            return mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, body_id) or ""
+
+
+        def geom_or_body_name(g: int) -> str:
+            return (self._geom_names[g] + " " + geom_body_name(g)).lower()
+
+
+        def is_ground_geom(g: int) -> bool:
+            s = geom_or_body_name(g)
+            return "ground" in s or "floor" in s
+
+
+        def is_object_geom(g: int) -> bool:
+            s = geom_or_body_name(g)
+            return self.object_name.lower() in s
+
+
+        def is_manipulation_geom(g: int) -> bool:
+            s = geom_or_body_name(g)
+            return (
+                "torso" in s
+                or "shoulder" in s
+                or "elbow" in s
+                or "wrist" in s
+                or "hand" in s
+            )
+
         def masks_ok(g1, g2):
             if contype[g1] == 0 and conaff[g1] == 0:
                 return False
             if contype[g2] == 0 and conaff[g2] == 0:
                 return False
-            if self.object_name in self._geom_names[g1] and "ground" in self._geom_names[g2]:
+
+            g1_is_obj = is_object_geom(g1)
+            g2_is_obj = is_object_geom(g2)
+            g1_is_ground = is_ground_geom(g1)
+            g2_is_ground = is_ground_geom(g2)
+
+            g1_is_manip = is_manipulation_geom(g1)
+            g2_is_manip = is_manipulation_geom(g2)
+
+            # Skip object-ground.
+            if (g1_is_obj and g2_is_ground) or (g1_is_ground and g2_is_obj):
                 return False
-            if "ground" in self._geom_names[g1] and self.object_name in self._geom_names[g2]:
+
+            # Manipulation-only mode: root and legs are frozen.
+            # Do not create constraints for frozen lower body against ground/object.
+            if self.q_a_init_idx >= 10:
+                if g1_is_ground or g2_is_ground:
+                    return g1_is_manip or g2_is_manip
+
+                if g1_is_obj or g2_is_obj:
+                    return self.activate_obj_non_penetration and (g1_is_manip or g2_is_manip)
+
                 return False
-            return (
-                self.object_name in self._geom_names[g1]
-                or self.object_name in self._geom_names[g2]
-                or "ground" in self._geom_names[g1]
-                or "ground" in self._geom_names[g2]
-            )
+
+            # Full-body mode.
+            if g1_is_ground or g2_is_ground:
+                return True
+
+            if g1_is_obj or g2_is_obj:
+                return self.activate_obj_non_penetration
+
+            return False
 
         for g1, g2 in candidates:
             # Optional: keep your own filters here (e.g., skip object-ground, only keep interaction with object/ground)
@@ -1121,6 +1412,39 @@ class InteractionMeshRetargeter:
 
             fromto[:] = 0.0
             dist = mujoco.mj_geomDistance(m, d, g1, g2, threshold, fromto)
+
+          
+        
+            # if self.debug:
+            #     name1 = self._geom_names[g1]
+            #     name2 = self._geom_names[g2]
+    
+            #     body1_id = int(m.geom_bodyid[g1])
+            #     body2_id = int(m.geom_bodyid[g2])
+            #     body1 = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, body1_id) or ""
+            #     body2 = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, body2_id) or ""
+                
+            #     is_dice_pair = (
+            #     "dice" in name1.lower()
+            #     or "dice" in name2.lower()
+            #     or "dice" in body1.lower()
+            #     or "dice" in body2.lower()
+            #     )
+            #     if is_dice_pair and dist < 0.03:
+            
+
+            #         p1 = fromto[:3].copy()
+            #         p2 = fromto[3:].copy()
+
+            #         print(
+            #             "\n[CLOSE DICE PAIR]",
+            #             f"g1={g1}, geom1={name1!r}, body1={body1!r}",
+            #             f"g2={g2}, geom2={name2!r}, body2={body2!r}",
+            #             f"dist={dist:.6f}",
+            #             f"p1_world={np.round(p1, 6)}",
+            #             f"p2_world={np.round(p2, 6)}",
+            #         )
+            
             if dist <= threshold:
                 J_rel = self._compute_jacobian_for_contact_relative(
                     m.geom(g1), m.geom(g2), self._geom_names[g1], self._geom_names[g2], fromto, dist
@@ -1130,7 +1454,7 @@ class InteractionMeshRetargeter:
 
                 # For debug
                 # self.draw_mesh_pair_with_contact(self.robot_model, self.robot_data, g1, g2,   \
-                #     self._geom_names[g1], self._geom_names[g2], fromto=fromto)
+                #    self._geom_names[g1], self._geom_names[g2], fromto=fromto)
 
         return Js, phis
 
