@@ -73,6 +73,9 @@ class RetargeterConfig:
     foot_lock: FootLockConfig = field(default_factory=FootLockConfig)
     """Configuration for explicit frame-range based foot locking."""
 
+    fps: int = 30
+    """Frame rate of the retargeted motion."""
+
     step_size: float = 0.2
     """Trust region for each SQP iteration."""
 
@@ -89,4 +92,4 @@ class RetargeterConfig:
     """Initial weight for nominal tracking cost."""
 
     nominal_tracking_tau: float = 1e6
-    """Time constant for the nominal tracking cost."""
+    """Time constant for the nominal tracking cost."""   

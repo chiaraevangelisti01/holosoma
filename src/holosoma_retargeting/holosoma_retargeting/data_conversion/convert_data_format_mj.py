@@ -139,7 +139,10 @@ class MotionLoader:
         """Loads the motion from the csv file."""
         if self.motion_file.endswith(".npz"):
             data = np.load(self.motion_file)
+
             self.input_fps = int(data.get("fps", self.input_fps))
+            self.input_dt = 1.0 / self.input_fps
+
             motion = torch.from_numpy(data["qpos"]).to(torch.float32)
         else:
             raise ValueError("Unsupported motion file format. Use .csv or .npz.")

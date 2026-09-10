@@ -547,6 +547,7 @@ def build_retargeter_kwargs_from_config(
         "foot_lock": retargeter_config.foot_lock,
         "penetration_tolerance": retargeter_config.penetration_tolerance,
         "foot_sticking_tolerance": retargeter_config.foot_sticking_tolerance,
+        "fps": retargeter_config.fps,
         "self_collision": retargeter_config.self_collision,
         "step_size": retargeter_config.step_size,
         "visualize": retargeter_config.visualize,
